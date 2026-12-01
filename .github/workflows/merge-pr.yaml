@@ -20,6 +20,6 @@ jobs:
         run: |
           uvx --from github-rest-api@latest auto_merge_pull_request \
             --authors dclong \
-            --approvers dclong 'claude[bot]' 'gemini-code-assist[bot]' \
+            --approvers dclong 'claude[bot]' 'gemini-code-assist[bot]' 'paseo-bot[bot]' \
             ${{ inputs.dry_run && '--dry-run' || '' }} \
             --token ${{ secrets.ACTIONS_TOKEN }}
