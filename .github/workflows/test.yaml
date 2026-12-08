@@ -8,6 +8,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       python: ${{ steps.detect.outputs.python }}
+      python-versions: ${{ steps.python-versions.outputs.versions || '[]' }}
       rust: ${{ steps.detect.outputs.rust }}
     steps:
       - uses: actions/checkout@v6
@@ -27,6 +28,69 @@ jobs:
             echo "python=$python"
             echo "rust=$rust"
           } >> "$GITHUB_OUTPUT"
+      - name: Install uv
+        if: steps.detect.outputs.python == 'project'
+        uses: astral-sh/setup-uv@v10.0.1
+      - id: python-versions
+        name: Resolve Python versions
+        if: steps.detect.outputs.python == 'project'
+        run: |
+          uv run --no-config --no-project --python '>=3.11' --with packaging python - <<'PY'
+          import json
+          import os
+          import tomllib
+          from pathlib import Path
+
+          from packaging.specifiers import SpecifierSet
+          from packaging.version import InvalidVersion, Version
+
+          candidates = ["3.13", "3.14", "3.15"]
+
+          with Path("pyproject.toml").open("rb") as f:
+              data = tomllib.load(f)
+
+          project = data.get("project")
+          requires_python = (
+              project.get("requires-python") if isinstance(project, dict) else None
+          )
+          if requires_python is not None:
+              if not isinstance(requires_python, str):
+                  raise SystemExit(
+                      f"Invalid project.requires-python in pyproject.toml: {requires_python!r}"
+                  )
+              spec = SpecifierSet(requires_python)
+              patches = {0}
+              for s in spec:
+                  raw = s.version.removesuffix(".*")
+                  try:
+                      p = Version(raw).micro
+                  except InvalidVersion:
+                      continue
+                  patches.update((max(0, p - 1), p, p + 1))
+              patches.add(max(patches) + 1)
+              versions = [
+                  v
+                  for v in candidates
+                  if spec.contains(v)
+                  or any(spec.contains(f"{v}.{p}") for p in patches)
+              ]
+          else:
+              versions = candidates
+
+          if not versions:
+              raise SystemExit(
+                  f"No candidate Python versions {candidates} satisfy "
+                  f"project.requires-python={requires_python!r}"
+              )
+
+          output = json.dumps(versions)
+          print(
+              f"Resolved Python versions: {output} "
+              f"(requires-python={requires_python!r})"
+          )
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as f:
+              f.write(f"versions={output}\n")
+          PY
 
   test-python:
     needs: detect
@@ -37,10 +101,7 @@ jobs:
         os:
           - macOS-latest
           - ubuntu-latest
-        python-version:
-          - "3.13"
-          - "3.14"
-          - "3.15"
+        python-version: ${{ fromJson(needs.detect.outputs.python-versions) }}
     steps:
     - uses: actions/checkout@v6
     - name: Install uv
